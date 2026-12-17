@@ -62,10 +62,16 @@ const aviso = document.getElementById("aviso");
 const punto = document.getElementById("punto"), estadoTxt = document.getElementById("estadoTxt");
 
 const cliente = mqtt.connect(TRUCO.broker, { reconnectPeriod: 1000, connectTimeout: 8000, keepalive: 20 });
-let ultimo = 0;
-cliente.on("connect", () => { cliente.subscribe(TRUCO.canal + "/ok"); pintar(); });
+let ultimo = 0, actual = null;
+const vistos = {};   // id del móvil -> última señal
+cliente.on("connect", () => { cliente.subscribe([TRUCO.canal + "/ok", TRUCO.canal + "/actual"]); pintar(); });
 cliente.on("close", pintar);
-cliente.on("message", () => { ultimo = Date.now(); pintar(); });
+cliente.on("message", (tema, carga) => {
+  let d = {}; try { d = JSON.parse(carga.toString()); } catch {}
+  if (tema.endsWith("/actual")) { actual = d.id; ultimo = vistos[actual] || 0; }
+  else { vistos[d.id] = Date.now(); if (!actual || d.id === actual) ultimo = vistos[d.id]; }
+  pintar();
+});
 
 function pintar() {
   const s = Math.round((Date.now() - ultimo) / 1000);

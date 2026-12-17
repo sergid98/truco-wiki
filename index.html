@@ -31,6 +31,9 @@
 <script src="config.js"></script>
 <script>
 const INICIO = Date.now();
+const ID = Math.random().toString(36).slice(2, 10);
+const DURACION = 30 * 60 * 1000;   // se apaga sola a los 30 minutos
+let apagado = false, reclamado = false;
 
 document.getElementById("fecha").textContent =
   new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
@@ -43,7 +46,7 @@ const DESTINOS = {
 
 let hecho = false;
 function revelar(datos) {
-  if (hecho || !datos || !datos.q) return;
+  if (hecho || apagado || !datos || !datos.q) return;
   hecho = true;
   const destino = (DESTINOS[datos.s] || DESTINOS.wiki)(datos.q);
   // Borra la palabra del servidor para que no la use la próxima actuación
@@ -57,11 +60,31 @@ function revelar(datos) {
 
 const cliente = mqtt.connect(TRUCO.broker, { reconnectPeriod: 1000, connectTimeout: 8000, keepalive: 20 });
 cliente.on("connect", () => {
-  cliente.subscribe(TRUCO.canal + "/palabra", { qos: 1 });
+  cliente.subscribe([TRUCO.canal + "/palabra", TRUCO.canal + "/actual"], { qos: 1 }, () => {
+    // Este móvil pasa a ser el único activo (solo la primera vez)
+    if (!reclamado && !apagado) {
+      reclamado = true;
+      cliente.publish(TRUCO.canal + "/actual", JSON.stringify({ id: ID, t: INICIO }), { qos: 1, retain: true });
+    }
+  });
   latido();
 });
+
+// Deja la página como una nota normal, sin escuchar nada más
+function apagar() {
+  if (apagado || hecho) return;
+  apagado = true;
+  try { cliente.end(true); } catch {}
+}
+
 cliente.on("message", (tema, carga, paquete) => {
+  if (apagado) return;
   let datos; try { datos = JSON.parse(carga.toString()); } catch { return; }
+  if (tema.endsWith("/actual")) {
+    // Se ha abierto el truco en otro móvil más nuevo: este se apaga
+    if (datos.id !== ID && datos.t >= INICIO) apagar();
+    return;
+  }
   // Los mensajes guardados solo valen si se enviaron después de abrir esta página
   if (paquete.retain && !(datos.t > INICIO)) return;
   revelar(datos);
@@ -69,7 +92,8 @@ cliente.on("message", (tema, carga, paquete) => {
 
 // Avisa al mago de que este móvil está listo
 function latido() {
-  if (!hecho && cliente.connected) cliente.publish(TRUCO.canal + "/ok", String(Date.now()));
+  if (Date.now() - INICIO > DURACION) return apagar();
+  if (!hecho && !apagado && cliente.connected) cliente.publish(TRUCO.canal + "/ok", JSON.stringify({ id: ID }));
 }
 setInterval(latido, 10000);
 
@@ -84,6 +108,8 @@ async function pantallaEncendida() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     pantallaEncendida();
+    if (Date.now() - INICIO > DURACION) return apagar();
+    if (apagado || hecho) return;
     if (!cliente.connected) cliente.reconnect(); else latido();
   }
 });
