@@ -82,11 +82,11 @@ let ultimo = 0;
 const punto = document.getElementById("punto"), estadoTxt = document.getElementById("estadoTxt");
 function pintar() {
   const s = Math.round((Date.now() - ultimo) / 1000);
-  if (ultimo && s < 40) { punto.className = "ok"; estadoTxt.textContent = "Móvil del espectador listo"; }
-  else if (ultimo) { punto.className = ""; estadoTxt.textContent = `Sin señal del espectador desde hace ${s} s`; }
+  if (ultimo && s < 120) { punto.className = "ok"; estadoTxt.textContent = "Móvil del espectador listo"; }
+  else if (ultimo) { punto.className = ""; estadoTxt.textContent = `Última señal del espectador hace ${s} s`; }
 }
 function escuchar() {
-  const f = new EventSource(`${SERVIDOR}/${CANAL}-ok/sse?since=40s`);
+  const f = new EventSource(`${SERVIDOR}/${CANAL}-ok/sse?since=3m`);
   f.onmessage = e => {
     try { const m = JSON.parse(e.data); if (m.event === "message") { ultimo = Math.max(ultimo, m.time * 1000); pintar(); } } catch {}
   };

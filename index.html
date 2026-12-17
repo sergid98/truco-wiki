@@ -76,7 +76,7 @@ async function recuperar() {
 
 // Avisa al mago de que este móvil está listo
 function latido() {
-  if (document.visibilityState !== "visible" || hecho) return;
+  if (hecho) return;
   fetch(`${SERVIDOR}/${CANAL}-ok`, { method: "POST", body: "listo" }).catch(() => {});
 }
 
