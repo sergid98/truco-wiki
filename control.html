@@ -36,6 +36,13 @@
   }
   #enviar:active { transform: scale(.98); }
   #aviso { min-height: 22px; text-align: center; color: #8c8; font-size: 16px; }
+  #voz {
+    padding: 16px; font-size: 18px; border-radius: 16px; border: 1px solid #333;
+    background: #1c1c1c; color: #eee; margin-top: 10px;
+  }
+  #voz.on { background: #b3261e; border-color: #b3261e; color: #fff; }
+  #oido { font-size: 13px; color: #666; min-height: 36px; line-height: 1.4; }
+  #ayuda { font-size: 13px; color: #555; line-height: 1.4; }
 </style>
 </head>
 <body>
@@ -48,6 +55,9 @@
 </div>
 <button id="enviar">Enviar</button>
 <div id="aviso"></div>
+<button id="voz">🎤 Escuchar</button>
+<div id="oido"></div>
+<div id="ayuda">Di: «La palabra que has pensado es …» y se envía sola.</div>
 <script src="mqtt.min.js"></script>
 <script src="config.js"></script>
 <script>
@@ -82,8 +92,8 @@ function pintar() {
 }
 setInterval(pintar, 2000);
 
-function enviar() {
-  const q = palabra.value.trim();
+function enviar(texto) {
+  const q = (typeof texto === "string" ? texto : palabra.value).trim();
   if (!q) { palabra.focus(); return; }
   if (!cliente.connected) { aviso.style.color = "#e77"; aviso.textContent = "Sin conexión, espera un segundo y repite."; return; }
   aviso.style.color = "#aaa"; aviso.textContent = "Enviando…";
@@ -96,6 +106,99 @@ function enviar() {
 }
 document.getElementById("enviar").onclick = enviar;
 palabra.addEventListener("keydown", e => { if (e.key === "Enter") enviar(); });
+
+// ---------- Voz ----------
+// Saca la palabra de frases como «la palabra que has pensado es una cebra, ¿verdad?»
+function quitarTildes(t) { return t.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+const ARTICULOS = new Set(["un", "una", "el", "la", "los", "las", "unos", "unas", "lo"]);
+const CORTES = new Set(["verdad", "no", "si", "vale", "gira", "girate", "dale", "mira", "y", "pues", "venga", "ahora"]);
+function extraer(frase) {
+  const original = frase.replace(/[¿?¡!.,;:"«»]/g, " ").replace(/\s+/g, " ").trim();
+  const norm = quitarTildes(original.toLowerCase());
+  const m = norm.match(/(?:has|ha) (?:pensado|elegido|escogido|dicho) (?:es|era|fue)\s+(.*)$/);
+  if (!m) return null;
+  // Recuperar el texto con tildes y mayúsculas originales
+  const palabras = original.split(" ").slice(norm.slice(0, m.index + m[0].length - m[1].length).split(" ").filter(Boolean).length);
+  const res = [];
+  for (const p of palabras) {
+    const n = quitarTildes(p.toLowerCase());
+    if (!res.length && ARTICULOS.has(n)) continue;
+    if (CORTES.has(n) || res.length >= 4) break;
+    res.push(p);
+  }
+  return res.length ? res.join(" ") : null;
+}
+
+const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+const botonVoz = document.getElementById("voz"), oido = document.getElementById("oido");
+let escuchando = false, rec = null, pausaHasta = 0, temporizador = null, ultimaFrase = "";
+
+function detectar(frase, definitiva) {
+  if (Date.now() < pausaHasta) return;
+  const p = extraer(frase);
+  clearTimeout(temporizador);
+  if (!p) return;
+  const lanzar = () => {
+    if (Date.now() < pausaHasta) return;
+    pausaHasta = Date.now() + 6000;          // evita enviar dos veces la misma frase
+    palabra.value = p; enviar(p);
+    oido.textContent = "🎯 " + p;
+    try { rec.abort(); } catch {}            // empieza limpio para la próxima vez
+  };
+  // Con el resultado definitivo se envía ya; si no, cuando la frase deja de cambiar
+  if (definitiva) lanzar(); else temporizador = setTimeout(lanzar, 1300);
+}
+
+function arrancar() {
+  rec = new Reconocedor();
+  rec.lang = "es-ES"; rec.continuous = true; rec.interimResults = true;
+  rec.onresult = e => {
+    let frase = "", definitiva = true;
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      frase += e.results[i][0].transcript + " ";
+      if (!e.results[i].isFinal) definitiva = false;
+    }
+    frase = frase.trim();
+    if (frase === ultimaFrase && !definitiva) return;
+    ultimaFrase = frase;
+    if (Date.now() >= pausaHasta) oido.textContent = "…" + frase.slice(-90);
+    detectar(frase, definitiva);
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      escuchando = false; pintarVoz();
+      oido.textContent = "Sin permiso de micrófono. Actívalo en los ajustes del navegador.";
+    }
+  };
+  // El iPhone corta el reconocimiento tras un silencio: se vuelve a encender solo
+  rec.onend = () => { if (escuchando) setTimeout(() => { if (escuchando) { try { arrancar(); } catch {} } }, 250); };
+  rec.start();
+}
+
+let bloqueoCtl = null;
+function pintarVoz() {
+  botonVoz.classList.toggle("on", escuchando);
+  botonVoz.textContent = escuchando ? "⏹ Dejar de escuchar" : "🎤 Escuchar";
+}
+botonVoz.onclick = () => {
+  if (!Reconocedor) { oido.textContent = "Este navegador no reconoce voz. En iPhone usa Safari."; return; }
+  escuchando = !escuchando; pintarVoz();
+  if (escuchando) {
+    oido.textContent = "Escuchando…";
+    arrancar();   // primero el micrófono, mientras dura el toque del usuario
+    try { navigator.wakeLock.request("screen").then(l => bloqueoCtl = l, () => {}); } catch {}
+  } else {
+    oido.textContent = "";
+    try { rec.abort(); } catch {}
+    try { bloqueoCtl && bloqueoCtl.release(); } catch {}
+  }
+};
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState === "visible" && escuchando) {
+    try { bloqueoCtl = await navigator.wakeLock.request("screen"); } catch {}
+    try { rec.abort(); } catch {}
+  }
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !cliente.connected) cliente.reconnect();
 });
