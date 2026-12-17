@@ -27,11 +27,10 @@
 <body>
 <header id="fecha"></header>
 <textarea id="nota" placeholder="Escribe aquí…" autocapitalize="sentences"></textarea>
+<script src="mqtt.min.js"></script>
+<script src="config.js"></script>
 <script>
-// Canal privado: debe ser el mismo que en control.html
-const CANAL = "mago-4d9b61c94b0115bc";
-const SERVIDOR = "https://ntfy.sh";
-const INICIO = Math.floor(Date.now() / 1000) - 2;
+const INICIO = Date.now();
 
 document.getElementById("fecha").textContent =
   new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
@@ -43,42 +42,36 @@ const DESTINOS = {
 };
 
 let hecho = false;
-function revelar(texto) {
-  if (hecho) return;
-  let datos;
-  try { datos = JSON.parse(texto); } catch { datos = { q: texto, s: "wiki" }; }
-  if (!datos || !datos.q) return;
+function revelar(datos) {
+  if (hecho || !datos || !datos.q) return;
   hecho = true;
   const destino = (DESTINOS[datos.s] || DESTINOS.wiki)(datos.q);
-  // replace: esta página no queda en el botón "atrás"
-  location.replace(destino);
+  // Borra la palabra del servidor para que no la use la próxima actuación
+  let ido = false;
+  const ir = () => { if (ido) return; ido = true; try { cliente.end(true); } catch {}
+    // replace: esta página no queda en el botón "atrás"
+    location.replace(destino); };
+  try { cliente.publish(TRUCO.canal + "/palabra", "", { qos: 1, retain: true }, ir); } catch {}
+  setTimeout(ir, 400);
 }
 
-// Escucha en directo
-let fuente = null;
-function conectar() {
-  if (fuente && fuente.readyState !== 2) return;
-  fuente = new EventSource(`${SERVIDOR}/${CANAL}/sse?since=${INICIO}`);
-  fuente.onmessage = e => {
-    try { const m = JSON.parse(e.data); if (m.event === "message") revelar(m.message); } catch {}
-  };
-  fuente.onerror = () => { if (fuente.readyState === 2) setTimeout(conectar, 1500); };
-}
-
-// Por si el móvil se durmió: recoge lo que llegó mientras tanto
-async function recuperar() {
-  try {
-    const r = await fetch(`${SERVIDOR}/${CANAL}/json?poll=1&since=${INICIO}`);
-    const lineas = (await r.text()).trim().split("\n").filter(Boolean);
-    for (const l of lineas) { const m = JSON.parse(l); if (m.event === "message") revelar(m.message); }
-  } catch {}
-}
+const cliente = mqtt.connect(TRUCO.broker, { reconnectPeriod: 1000, connectTimeout: 8000, keepalive: 20 });
+cliente.on("connect", () => {
+  cliente.subscribe(TRUCO.canal + "/palabra", { qos: 1 });
+  latido();
+});
+cliente.on("message", (tema, carga, paquete) => {
+  let datos; try { datos = JSON.parse(carga.toString()); } catch { return; }
+  // Los mensajes guardados solo valen si se enviaron después de abrir esta página
+  if (paquete.retain && !(datos.t > INICIO)) return;
+  revelar(datos);
+});
 
 // Avisa al mago de que este móvil está listo
 function latido() {
-  if (hecho) return;
-  fetch(`${SERVIDOR}/${CANAL}-ok`, { method: "POST", body: "listo" }).catch(() => {});
+  if (!hecho && cliente.connected) cliente.publish(TRUCO.canal + "/ok", String(Date.now()));
 }
+setInterval(latido, 10000);
 
 // Mantener la pantalla encendida boca abajo
 let bloqueo = null;
@@ -88,18 +81,15 @@ async function pantallaEncendida() {
     bloqueo.addEventListener("release", () => { bloqueo = null; });
   } } catch {}
 }
-
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") { recuperar(); conectar(); pantallaEncendida(); latido(); }
+  if (document.visibilityState === "visible") {
+    pantallaEncendida();
+    if (!cliente.connected) cliente.reconnect(); else latido();
+  }
 });
 document.addEventListener("touchstart", pantallaEncendida, { passive: true });
 document.addEventListener("click", pantallaEncendida);
-
-conectar();
 pantallaEncendida();
-latido();
-setInterval(latido, 15000);
-setInterval(recuperar, 20000);
 </script>
 </body>
 </html>
