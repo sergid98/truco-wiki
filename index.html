@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#fffdf6">
+<title>Nota</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #fffdf6; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #222; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  header { padding: 18px 20px 6px; font-size: 13px; color: #a08a4c; letter-spacing: .04em; }
+  textarea {
+    flex: 1; width: 100%; border: 0; outline: 0; resize: none; background: transparent;
+    padding: 6px 20px 20px; font: 22px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #222;
+    background-image: linear-gradient(transparent calc(1.45em - 1px), #eadfbf 1px);
+    background-size: 100% 1.45em; background-attachment: local;
+  }
+</style>
+</head>
+<body>
+<header id="fecha"></header>
+<textarea id="nota" placeholder="Escribe aquí…" autocapitalize="sentences"></textarea>
+<script>
+// Canal privado: debe ser el mismo que en control.html
+const CANAL = "mago-4d9b61c94b0115bc";
+const SERVIDOR = "https://ntfy.sh";
+const INICIO = Math.floor(Date.now() / 1000) - 2;
+
+document.getElementById("fecha").textContent =
+  new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
+
+const DESTINOS = {
+  wiki:     q => "https://es.wikipedia.org/w/index.php?search=" + encodeURIComponent(q) + "&go=Ir",
+  google:   q => "https://www.google.com/search?q=" + encodeURIComponent(q),
+  imagenes: q => "https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(q),
+};
+
+let hecho = false;
+function revelar(texto) {
+  if (hecho) return;
+  let datos;
+  try { datos = JSON.parse(texto); } catch { datos = { q: texto, s: "wiki" }; }
+  if (!datos || !datos.q) return;
+  hecho = true;
+  const destino = (DESTINOS[datos.s] || DESTINOS.wiki)(datos.q);
+  // replace: esta página no queda en el botón "atrás"
+  location.replace(destino);
+}
+
+// Escucha en directo
+let fuente = null;
+function conectar() {
+  if (fuente && fuente.readyState !== 2) return;
+  fuente = new EventSource(`${SERVIDOR}/${CANAL}/sse?since=${INICIO}`);
+  fuente.onmessage = e => {
+    try { const m = JSON.parse(e.data); if (m.event === "message") revelar(m.message); } catch {}
+  };
+  fuente.onerror = () => { if (fuente.readyState === 2) setTimeout(conectar, 1500); };
+}
+
+// Por si el móvil se durmió: recoge lo que llegó mientras tanto
+async function recuperar() {
+  try {
+    const r = await fetch(`${SERVIDOR}/${CANAL}/json?poll=1&since=${INICIO}`);
+    const lineas = (await r.text()).trim().split("\n").filter(Boolean);
+    for (const l of lineas) { const m = JSON.parse(l); if (m.event === "message") revelar(m.message); }
+  } catch {}
+}
+
+// Avisa al mago de que este móvil está listo
+function latido() {
+  if (document.visibilityState !== "visible" || hecho) return;
+  fetch(`${SERVIDOR}/${CANAL}-ok`, { method: "POST", body: "listo" }).catch(() => {});
+}
+
+// Mantener la pantalla encendida boca abajo
+let bloqueo = null;
+async function pantallaEncendida() {
+  try { if ("wakeLock" in navigator && !bloqueo) {
+    bloqueo = await navigator.wakeLock.request("screen");
+    bloqueo.addEventListener("release", () => { bloqueo = null; });
+  } } catch {}
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { recuperar(); conectar(); pantallaEncendida(); latido(); }
+});
+document.addEventListener("touchstart", pantallaEncendida, { passive: true });
+document.addEventListener("click", pantallaEncendida);
+
+conectar();
+pantallaEncendida();
+latido();
+setInterval(latido, 15000);
+setInterval(recuperar, 20000);
+</script>
+</body>
+</html>

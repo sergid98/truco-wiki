@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#111">
+<title>Control</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; min-height: 100vh; background: #111; color: #eee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: calc(env(safe-area-inset-top) + 16px) 18px 24px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  #estado { font-size: 14px; color: #888; display: flex; align-items: center; gap: 8px; }
+  #punto { width: 10px; height: 10px; border-radius: 50%; background: #555; }
+  #punto.ok { background: #3c3; box-shadow: 0 0 8px #3c3; }
+  input {
+    width: 100%; font-size: 28px; padding: 16px; border-radius: 14px;
+    border: 1px solid #333; background: #1c1c1c; color: #fff; outline: none;
+  }
+  input:focus { border-color: #666; }
+  .modos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .modos button {
+    padding: 12px 4px; font-size: 15px; border-radius: 12px; border: 1px solid #333;
+    background: #1c1c1c; color: #aaa;
+  }
+  .modos button.activo { background: #eee; color: #111; border-color: #eee; }
+  #enviar {
+    padding: 20px; font-size: 22px; font-weight: 600; border: 0; border-radius: 16px;
+    background: #2a6df4; color: #fff;
+  }
+  #enviar:active { transform: scale(.98); }
+  #aviso { min-height: 22px; text-align: center; color: #8c8; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="estado"><span id="punto"></span><span id="estadoTxt">Esperando al móvil del espectador…</span></div>
+<input id="palabra" placeholder="Palabra…" autocomplete="off" autocorrect="off" autocapitalize="sentences" enterkeyhint="send">
+<div class="modos">
+  <button data-s="wiki" class="activo">Wikipedia</button>
+  <button data-s="google">Google</button>
+  <button data-s="imagenes">Imágenes</button>
+</div>
+<button id="enviar">Enviar</button>
+<div id="aviso"></div>
+<script>
+const CANAL = "mago-4d9b61c94b0115bc";
+const SERVIDOR = "https://ntfy.sh";
+
+let modo = "wiki";
+document.querySelectorAll(".modos button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".modos button").forEach(x => x.classList.remove("activo"));
+  b.classList.add("activo"); modo = b.dataset.s;
+});
+
+const palabra = document.getElementById("palabra");
+const aviso = document.getElementById("aviso");
+
+async function enviar() {
+  const q = palabra.value.trim();
+  if (!q) { palabra.focus(); return; }
+  aviso.style.color = "#aaa"; aviso.textContent = "Enviando…";
+  try {
+    const r = await fetch(`${SERVIDOR}/${CANAL}`, { method: "POST", body: JSON.stringify({ q, s: modo }) });
+    if (!r.ok) throw new Error(r.status);
+    aviso.style.color = "#8c8"; aviso.textContent = `✓ Enviado: ${q}`;
+    palabra.value = ""; palabra.blur();
+  } catch (e) {
+    aviso.style.color = "#e77"; aviso.textContent = "Error al enviar. Prueba otra vez.";
+  }
+}
+document.getElementById("enviar").onclick = enviar;
+palabra.addEventListener("keydown", e => { if (e.key === "Enter") enviar(); });
+
+// Estado del móvil del espectador
+let ultimo = 0;
+const punto = document.getElementById("punto"), estadoTxt = document.getElementById("estadoTxt");
+function pintar() {
+  const s = Math.round((Date.now() - ultimo) / 1000);
+  if (ultimo && s < 40) { punto.className = "ok"; estadoTxt.textContent = "Móvil del espectador listo"; }
+  else if (ultimo) { punto.className = ""; estadoTxt.textContent = `Sin señal del espectador desde hace ${s} s`; }
+}
+function escuchar() {
+  const f = new EventSource(`${SERVIDOR}/${CANAL}-ok/sse?since=40s`);
+  f.onmessage = e => {
+    try { const m = JSON.parse(e.data); if (m.event === "message") { ultimo = Math.max(ultimo, m.time * 1000); pintar(); } } catch {}
+  };
+  f.onerror = () => { if (f.readyState === 2) setTimeout(escuchar, 2000); };
+}
+escuchar();
+setInterval(pintar, 3000);
+</script>
+</body>
+</html>
